@@ -28,6 +28,9 @@ your own Mealie server.
   parser (its AI parser, if Mealie has AI set up) links them to foods Mealie already knows, so they
   move into those foods' aisles. Items that aren't a known food stay under Other; long-press any
   item to move it into a store section and optionally remember that aisle for future lists.
+- **I have some.** Long-press an item with an amount (the list wants 3 bell peppers and you have
+  2) and set how many you still need; the item changes to 1 bell pepper on the list, offline too,
+  and Mealie gets the new amount on the next sync. **Move to aisle** is on the same sheet.
 - **Multiple lists.** Switch, create, rename and delete lists. **Clear cart** removes everything
   you've ticked, and **Uncheck all** starts the list over. The screen reopens the list you
   were last on, even after a restart.

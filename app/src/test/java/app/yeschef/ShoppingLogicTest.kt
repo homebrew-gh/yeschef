@@ -8,6 +8,12 @@ import app.yeschef.data.groupForShopping
 import app.yeschef.data.itemText
 import app.yeschef.data.mergeLabelOrders
 import app.yeschef.data.withChecked
+import app.yeschef.data.ItemAmount
+import app.yeschef.data.itemAmount
+import app.yeschef.data.neededText
+import app.yeschef.data.withNeeded
+import kotlinx.serialization.json.double
+import org.junit.Assert.assertNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
@@ -89,5 +95,46 @@ class ShoppingLogicTest {
         val (sections, _) = groupForShopping(rows, mergeLabelOrders(listOf(mapOf("id-Produce" to 0))))
         assertEquals(listOf("Produce", UNLABELED), sections.map { it.labelName })
         assertEquals(setOf("weekly", "household"), sections.first().rows.map { it.listId }.toSet())
+    }
+
+    private fun raw(json: String) = Json.parseToJsonElement(json).jsonObject
+
+    @Test
+    fun haveSomeCutsMealieQuantity() {
+        val item = raw("""{"id":"1","quantity":3.0,"foodId":"f","food":{"name":"bell pepper"},"note":"","display":"3 bell peppers"}""")
+        val amount = itemAmount(item)!!
+        assertEquals(ItemAmount(3.0, inNote = false), amount)
+        assertEquals(1.0, amount.step, 0.0)
+        val updated = item.withNeeded(amount, 1.0)
+        assertEquals(1.0, updated["quantity"]!!.jsonPrimitive.double, 0.0)
+        assertFalse("display" in updated) // Mealie rebuilds it
+        assertEquals("1 bell peppers", neededText("3 bell peppers", amount, 1.0, "", ""))
+    }
+
+    @Test
+    fun haveSomeEditsTheNumberInATypedNote() {
+        val item = raw("""{"id":"1","quantity":1.0,"food":null,"note":"3 bell peppers","display":"1 3 bell peppers"}""")
+        val amount = itemAmount(item)!!
+        assertEquals(ItemAmount(3.0, inNote = true), amount)
+        val updated = item.withNeeded(amount, 1.0)
+        assertEquals("1 bell peppers", updated["note"]!!.jsonPrimitive.content)
+        assertEquals(1.0, updated["quantity"]!!.jsonPrimitive.double, 0.0)
+        assertEquals("1 1 bell peppers", neededText("1 3 bell peppers", amount, 1.0, "3 bell peppers", "1 bell peppers"))
+    }
+
+    @Test
+    fun haveSomeUsesQuartersForUnitsAndFractions() {
+        val cups = itemAmount(raw("""{"quantity":1.5,"foodId":"f","unitId":"u","note":""}"""))!!
+        assertEquals(0.25, cups.step, 0.0)
+        assertEquals("¾ cup milk", neededText("1 ¹/₂ cup milk", cups, 0.75, "", ""))
+        assertEquals(0.25, itemAmount(raw("""{"quantity":1.0,"foodId":"f","unitId":"u"}"""))!!.step, 0.0)
+    }
+
+    @Test
+    fun haveSomeSkipsItemsWithNothingToCut() {
+        assertNull(itemAmount(raw("""{"quantity":1.0,"foodId":"f","note":""}"""))) // 1 onion
+        assertNull(itemAmount(raw("""{"quantity":1.0,"note":"paper towels"}""")))
+        assertNull(itemAmount(raw("""{"quantity":1.0,"note":"2-3 limes"}"""))) // a range: unclear what to cut
+        assertNull(itemAmount(raw("""{"quantity":0.0,"foodId":"f"}""")))
     }
 }
