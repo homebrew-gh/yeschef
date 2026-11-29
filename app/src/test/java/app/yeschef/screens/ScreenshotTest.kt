@@ -53,6 +53,8 @@ import app.yeschef.ui.recipes.RecipeGrid
 import app.yeschef.ui.recipes.RecipeInProgressBar
 import app.yeschef.ui.setup.SetupForm
 import app.yeschef.ui.shopping.ShoppingContent
+import app.yeschef.ui.shopping.HaveSomeContent
+import app.yeschef.data.ItemAmount
 import app.yeschef.ui.theme.YesChefTheme
 import kotlinx.serialization.json.JsonPrimitive
 import app.yeschef.data.ThemeMode
@@ -346,6 +348,14 @@ class ScreenshotTest {
         AddRecipeContent(
             url = "", onUrlChange = {}, ai = AiStatus.Off, stage = null, error = null,
             onImportLink = {}, onTakePhoto = {}, onPickPhotos = {}, onCancel = {},
+        )
+    }
+
+    /** Long-press a shopping item: the list wants 3 bell peppers, you have 2, so buy 1. */
+    @Test fun haveSomeSheet() = sheet {
+        HaveSomeContent(
+            itemText = "3 red bell peppers", amount = ItemAmount(3.0, inNote = false),
+            onSave = {}, onMoveAisle = {}, onCancel = {}, initialNeed = 1.0,
         )
     }
 

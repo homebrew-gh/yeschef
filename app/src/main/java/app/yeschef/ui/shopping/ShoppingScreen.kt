@@ -64,6 +64,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.SnackbarHost
@@ -87,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.yeschef.AppContainer
+import app.yeschef.data.ItemAmount
 import app.yeschef.data.ShoppingRow
 import app.yeschef.data.ShoppingSection
 import app.yeschef.data.SyncState
@@ -111,6 +114,7 @@ import kotlinx.coroutines.launch
 /** Stands in for a list id when the Shopping Day view is open. */
 private const val SHOPPING_DAY = "shopping-day"
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShoppingScreen(container: AppContainer) {
     val repo = container.repository
@@ -151,6 +155,7 @@ fun ShoppingScreen(container: AppContainer) {
     }
     var sorting by remember { mutableStateOf(false) }
     var movingItem by remember { mutableStateOf<ShoppingRow?>(null) }
+    var haveSome by remember { mutableStateOf<Pair<ShoppingRow, ItemAmount>?>(null) }
     var availableLabels by remember { mutableStateOf<List<LabelDto>?>(null) }
     var labelsError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(movingItem?.id) {
@@ -184,6 +189,23 @@ fun ShoppingScreen(container: AppContainer) {
         scope.launch {
             block()
             SyncScheduler.requestSync(context)
+        }
+    }
+    haveSome?.let { (item, amount) ->
+        ModalBottomSheet(onDismissRequest = { haveSome = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            HaveSomeContent(
+                itemText = item.text,
+                amount = amount,
+                onSave = { need ->
+                    haveSome = null
+                    queued { repo.setNeeded(item.id, need) }
+                },
+                onMoveAisle = {
+                    haveSome = null
+                    movingItem = item
+                },
+                onCancel = { haveSome = null },
+            )
         }
     }
 
@@ -237,7 +259,15 @@ fun ShoppingScreen(container: AppContainer) {
         refreshing = syncState == SyncState.Syncing,
         onRefresh = { scope.launch { repo.sync() } },
         onToggle = { row -> queued { repo.setChecked(row.id, !row.checked) } },
-        onLongClickItem = { row -> if (!row.pending) movingItem = row },
+        // Long-press: "I have some" for items with an amount (it links to Move to aisle), else straight to the aisles.
+        onLongClickItem = { row ->
+            if (!row.pending) {
+                scope.launch {
+                    val amount = if (row.checked) null else repo.amountOf(row.id)
+                    if (amount != null) haveSome = row to amount else movingItem = row
+                }
+            }
+        },
         onAdd = { text ->
             val target = if (inDay) addToId else selected?.id
             target?.let { queued { repo.addItem(it, text) } }

@@ -19,6 +19,13 @@ fun scaleIngredient(text: String, factor: Double): String {
     return scaled + plain.substring(m.range.last + 1)
 }
 
+/** The single amount at the start of a line ("3 bell peppers" is 3); null for none or a range ("2-3"). */
+fun leadingAmount(text: String): Double? {
+    val m = LEADING.find(plainDigits(text)) ?: return null
+    if (m.groupValues[3].isNotEmpty()) return null
+    return parseAmount(m.groupValues[1])
+}
+
 /**
  * Mealie shows fractions with superscript and subscript digits ("1 ³/₄ lb", "¹/₂ cup").
  * This turns them into plain ones ("1 3/4 lb") so the amount can be read.

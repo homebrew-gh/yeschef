@@ -79,6 +79,8 @@ data class PendingOpEntity(
     companion object {
         const val SET_CHECKED = "set_checked"
         const val CREATE = "create"
+        /** Send a synced item's edited fields (the amount still to buy); its rawJson already holds them. */
+        const val UPDATE_ITEM = "update_item"
         /** Mark a recipe cooked: itemId is the slug, listId holds the ISO timestamp. */
         const val LAST_MADE = "last_made"
         /** Delete a shopping item on the server; the local row is already gone. */

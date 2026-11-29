@@ -92,6 +92,32 @@ class Repository(
         }
     }
 
+    /** What "I have some" can cut down on this item; null when it has no amount to cut. */
+    suspend fun amountOf(itemId: String): ItemAmount? {
+        val raw = db.shopping().item(itemId)?.rawJson ?: return null
+        return runCatching { itemAmount(MealieJson.parseToJsonElement(raw).jsonObject) }.getOrNull()
+    }
+
+    /** "I have some": sets how much of an item is still to buy. Works offline; Mealie gets it on the next sync. */
+    suspend fun setNeeded(itemId: String, need: Double) {
+        val dao = db.shopping()
+        val item = dao.item(itemId) ?: return
+        val raw = item.rawJson?.let { MealieJson.parseToJsonElement(it).jsonObject } ?: return
+        val amount = itemAmount(raw) ?: return
+        if (need <= 0 || need == amount.quantity) return
+        val updated = raw.withNeeded(amount, need)
+        val note = updated.string("note")
+        dao.upsertItem(
+            item.copy(
+                text = neededText(item.text, amount, need, raw.string("note"), note),
+                note = note,
+                rawJson = updated.toString(),
+                pending = true,
+            ),
+        )
+        dao.enqueue(PendingOpEntity(kind = PendingOpEntity.UPDATE_ITEM, itemId = itemId, listId = item.listId))
+    }
+
     suspend fun addItem(listId: String, text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
@@ -724,7 +750,8 @@ class Repository(
                         )
                         dao.deleteItem(item.id) // the server copy arrives with the pull
                     }
-                    op.kind == PendingOpEntity.SET_CHECKED && item.rawJson != null -> {
+                    (op.kind == PendingOpEntity.SET_CHECKED || op.kind == PendingOpEntity.UPDATE_ITEM) && item.rawJson != null -> {
+                        // The local copy holds every unsent change (tick, amount), so either op sends it whole.
                         val raw = MealieJson.parseToJsonElement(item.rawJson).jsonObject
                         val updated = raw.withChecked(item.checked)
                         api.updateShoppingItem(item.id, updated)

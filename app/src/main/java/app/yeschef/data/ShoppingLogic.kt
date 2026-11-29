@@ -1,7 +1,11 @@
 package app.yeschef.data
 
+import app.yeschef.data.cook.leadingAmount
+import app.yeschef.data.cook.scaleIngredient
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 
 /** One row on the shopping screen. Pure data so the sorting can be unit tested. */
 data class ShoppingRow(
@@ -81,6 +85,50 @@ fun formatQuantity(q: Double): String =
 /** Returns a copy of a Mealie item JSON object with `checked` replaced. */
 fun JsonObject.withChecked(checked: Boolean): JsonObject =
     JsonObject(this + ("checked" to JsonPrimitive(checked)))
+
+/**
+ * How much of an item the list calls for, for "I have some". Usually Mealie's quantity;
+ * for a typed-in item with no food ("3 bell peppers", quantity 1) it's the number in the note.
+ */
+data class ItemAmount(val quantity: Double, val inNote: Boolean) {
+    /** Whole steps for counts of things, quarters for small or fractional amounts (1½ cups). */
+    val step: Double get() = if (quantity >= 2 && quantity % 1.0 == 0.0) 1.0 else 0.25
+}
+
+/** The amount on a Mealie item that can be cut down, or null when there's nothing to cut (just "1 onion", "paper towels"). */
+fun itemAmount(raw: JsonObject): ItemAmount? {
+    val quantity = (raw["quantity"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+    val hasFood = raw.string("foodId") != null || (raw["food"] != null && raw["food"] !is JsonNull)
+    val hasUnit = raw.string("unitId") != null || (raw["unit"] != null && raw["unit"] !is JsonNull)
+    if (!hasFood && quantity == 1.0) {
+        leadingAmount(raw.string("note").orEmpty())?.let { return ItemAmount(it, inNote = true) }
+    }
+    if (quantity <= 0 || (quantity == 1.0 && !hasUnit)) return null
+    return ItemAmount(quantity, inNote = false)
+}
+
+/**
+ * The item with [need] as what's still to buy. Mealie rebuilds the display text from the
+ * quantity, so the stale one is dropped.
+ */
+fun JsonObject.withNeeded(amount: ItemAmount, need: Double): JsonObject {
+    val out = toMutableMap()
+    out.remove("display")
+    if (amount.inNote) {
+        out["note"] = JsonPrimitive(scaleIngredient(string("note").orEmpty(), need / amount.quantity))
+    } else {
+        out["quantity"] = JsonPrimitive(need)
+    }
+    return JsonObject(out)
+}
+
+/** The row text to show until the next sync brings Mealie's own. */
+fun neededText(text: String, amount: ItemAmount, need: Double, oldNote: String?, newNote: String?): String =
+    if (amount.inNote && !oldNote.isNullOrEmpty() && newNote != null && oldNote in text) {
+        text.replace(oldNote, newNote)
+    } else {
+        scaleIngredient(text, need / amount.quantity)
+    }
 
 /**
  * Gives each recipe on a list a colour slot, in a stable order (by name), so two
