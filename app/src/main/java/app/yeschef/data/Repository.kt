@@ -492,6 +492,12 @@ class Repository(
         }
     }
 
+    /** Two meals trade places, each going to the other's day and meal. The rest of both days stays. */
+    suspend fun swapMeals(a: MealGroup, b: MealGroup) {
+        for (e in a.entries) moveMeal(listOf(e), LocalDate.parse(b.date), a.typeAfterMove(e, b.entryType))
+        for (e in b.entries) moveMeal(listOf(e), LocalDate.parse(a.date), b.typeAfterMove(e, a.entryType))
+    }
+
     /** Swaps everything planned on two days, keeping each entry's meal. */
     suspend fun swapDays(a: LocalDate, b: LocalDate) {
         if (a == b) return

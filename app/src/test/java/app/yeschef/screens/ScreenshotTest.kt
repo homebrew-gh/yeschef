@@ -51,6 +51,9 @@ import app.yeschef.ui.mealplan.EatenDish
 import app.yeschef.ui.mealplan.MealPlanContent
 import app.yeschef.ui.mealplan.MoveMealContent
 import app.yeschef.ui.mealplan.SwapDayContent
+import app.yeschef.ui.mealplan.SwapMealContent
+import app.yeschef.data.groupMeals
+import app.yeschef.data.mainsAndSides
 import app.yeschef.ui.recipes.RecipeDetailContent
 import app.yeschef.ui.recipes.RecipeGrid
 import app.yeschef.ui.recipes.RecipeInProgressBar
@@ -287,7 +290,7 @@ class ScreenshotTest {
                 recipeMinutes = mapOf("banana-bread" to 70L, "lasagna" to 75L, "garlic-green-beans" to 15L, "lemon-garlic-chicken" to 45L),
                 onCookRecipe = { _, _ -> },
                 onEditMeal = {}, onAddSide = {}, onRemoveMeal = {}, onSwapDay = {}, onAddToDay = {},
-                eaten = Sample.eaten, onLogEaten = {},
+                eaten = Sample.eaten, onLogEaten = {}, onSwapMeal = {}, onMakeToday = { _, _ -> },
             )
         }
     }
@@ -370,6 +373,15 @@ class ScreenshotTest {
             dishes = listOf(EatenDish("r3", "Classic lasagna", 1.5), EatenDish("r7", "Garlic green beans", 0.0)),
             onSave = {}, onCancel = {},
         )
+    }
+
+    /** "Swap with another meal" on tonight's dinner. */
+    @Test fun swapMealSheet() = sheet {
+        val meals = groupMeals(Sample.mealPlan).map { m ->
+            m.mainsAndSides { it in setOf("jasmine-rice", "roasted-broccoli", "yogurt-dill-sauce") }.let { (mains, sides) -> m.copy(entries = mains + sides) }
+        }
+        val dinner = meals.first { it.entryType == "dinner" }
+        SwapMealContent(dinner, meals - dinner, Sample.today, {}, {})
     }
 
     @Test fun swapDaySheet() = sheet { SwapDayContent(Sample.today.plusDays(1), Sample.today, {}, {}) }
