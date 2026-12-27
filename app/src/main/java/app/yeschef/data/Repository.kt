@@ -1,5 +1,6 @@
 package app.yeschef.data
 
+import app.yeschef.data.local.EatenEntity
 import app.yeschef.data.local.MealPlanEntity
 import app.yeschef.data.local.PendingOpEntity
 import app.yeschef.data.local.RecipeEntity
@@ -77,6 +78,9 @@ class Repository(
     fun shoppingItems(listId: String): Flow<List<ShoppingItemEntity>> = db.shopping().observeItems(listId)
 
     fun mealPlan(from: LocalDate): Flow<List<MealPlanEntity>> = db.mealPlan().observeFrom(from.toString())
+
+    /** Dishes logged as eaten since [from] by the signed-in user. */
+    fun eaten(from: LocalDate): Flow<List<EatenEntity>> = db.eaten().observeFrom(from.toString())
 
     fun pendingCount(): Flow<Int> = db.shopping().observePendingCount()
 
@@ -380,6 +384,75 @@ class Repository(
         val now = java.time.OffsetDateTime.now().toString()
         db.recipes().setLastMade(slug, now)
         db.shopping().enqueue(PendingOpEntity(kind = PendingOpEntity.LAST_MADE, itemId = slug, listId = now))
+    }
+
+    /**
+     * Logs what was eaten at a meal: [servings] is recipe id to servings, and replaces what was
+     * logged for those dishes at that meal before (0 takes a dish off). Each dish is one entry on its
+     * recipe's timeline in Mealie, where an assistant can read it. Works offline.
+     */
+    suspend fun setEaten(date: LocalDate, meal: String, servings: Map<String, Double>) {
+        val dao = db.eaten()
+        val before = dao.forMeal(date.toString(), meal).filter { it.recipeId in servings }
+        val keep = before.filter { servings[it.recipeId] == it.servings }.distinctBy { it.recipeId }
+        for (e in before - keep.toSet()) {
+            dao.delete(e.id)
+            if (e.id.startsWith("local-")) {
+                db.shopping().deleteOpsFor(e.id) // never reached the server, so nothing to delete there
+            } else {
+                db.shopping().enqueue(PendingOpEntity(kind = PendingOpEntity.EATEN_DELETE, itemId = e.id, listId = ""))
+            }
+        }
+        val kept = keep.map { it.recipeId }.toSet()
+        for ((recipeId, amount) in servings) {
+            if (amount <= 0 || recipeId in kept) continue
+            val id = "local-" + UUID.randomUUID()
+            dao.insert(listOf(EatenEntity(id, recipeId, date.toString(), meal, amount)))
+            db.shopping().enqueue(PendingOpEntity(kind = PendingOpEntity.EATEN_ADD, itemId = id, listId = ""))
+        }
+    }
+
+    private suspend fun pushEaten(api: MealieApi, localId: String) {
+        val e = db.eaten().get(localId) ?: return
+        val date = LocalDate.parse(e.date)
+        // An earlier day's meal is dated noon that day; the message carries the exact day either way.
+        val at = if (date == LocalDate.now()) java.time.OffsetDateTime.now()
+        else date.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toOffsetDateTime()
+        val created = api.createTimelineEvent(
+            JsonObject(
+                mapOf(
+                    "recipeId" to JsonPrimitive(e.recipeId),
+                    "subject" to JsonPrimitive(EatenLog.SUBJECT),
+                    // Not "comment": those are read as cooking notes.
+                    "eventType" to JsonPrimitive("info"),
+                    "eventMessage" to JsonPrimitive(EatenLog.message(Eaten(e.servings, e.meal, date))),
+                    "timestamp" to JsonPrimitive(at.toString()),
+                ),
+            ),
+        )
+        val id = created.id ?: return
+        if (db.eaten().get(localId) == null) {
+            // Taken back while it was being sent.
+            db.shopping().enqueue(PendingOpEntity(kind = PendingOpEntity.EATEN_DELETE, itemId = id, listId = ""))
+        } else {
+            db.eaten().delete(localId)
+            db.eaten().insert(listOf(e.copy(id = id)))
+        }
+    }
+
+    private suspend fun pullEaten(api: MealieApi, from: LocalDate) {
+        val me = api.self().id
+        val events = api.timelineEvents(
+            // A day earlier than needed: the message, not the timestamp, has the day it counts for.
+            queryFilter = "subject = \"${EatenLog.SUBJECT}\" AND userId = \"$me\" AND timestamp >= \"${from.minusDays(1)}\"",
+            perPage = -1,
+        ).items
+        db.eaten().replaceSynced(
+            events.mapNotNull { e ->
+                val eaten = EatenLog.parse(e.eventMessage) ?: return@mapNotNull null
+                EatenEntity(e.id ?: return@mapNotNull null, e.recipeId ?: return@mapNotNull null, eaten.date.toString(), eaten.meal, eaten.servings)
+            },
+        )
     }
 
     /** Removes a recipe locally right away and queues its deletion in Mealie for the next sync. */
@@ -720,7 +793,7 @@ class Repository(
     private suspend fun cacheDetail(api: MealieApi, slug: String) {
         val detail = api.recipe(slug)
         val events = runCatching {
-            api.timelineEvents(queryFilter = "recipeId=\"${detail.id}\"").items
+            api.timelineEvents(queryFilter = "recipeId=\"${detail.id}\" AND subject <> \"${EatenLog.SUBJECT}\"").items
                 .filter { !it.eventMessage.isNullOrBlank() }
         }.getOrDefault(emptyList())
         db.recipes().setDetail(slug, MealieJson.encodeToString(detail.copy(timeline = events)))
@@ -738,6 +811,8 @@ class Repository(
                     op.kind == PendingOpEntity.LAST_MADE -> api.setLastMade(op.itemId, LastMadeBody(op.listId))
                     op.kind == PendingOpEntity.DELETE_RECIPE -> api.deleteRecipe(op.itemId)
                     op.kind == PendingOpEntity.COOK_NOTES -> pushCookNotes(api, op.itemId, op.listId)
+                    op.kind == PendingOpEntity.EATEN_ADD -> pushEaten(api, op.itemId)
+                    op.kind == PendingOpEntity.EATEN_DELETE -> api.deleteTimelineEvent(op.itemId)
                     op.kind == PendingOpEntity.DELETE_ITEM -> api.deleteShoppingItem(op.itemId)
                     op.kind == PendingOpEntity.SET_ORGANIZERS -> pushOrganizers(api, op.itemId, op.listId)
                     op.kind == PendingOpEntity.SAVE_RECIPE -> pushRecipe(api, op.listId)
@@ -793,6 +868,7 @@ class Repository(
             }
             PendingOpEntity.ADD_RECIPE_TO_LIST ->
                 MealieJson.decodeFromString<ListAddition>(op.listId).local.forEach { db.shopping().deleteItem(it) }
+            PendingOpEntity.EATEN_ADD -> db.eaten().delete(op.itemId)
         }
     }
 
@@ -837,6 +913,8 @@ class Repository(
                 )
             },
         )
+
+        pullEaten(api, today.minusDays(7))
 
         // Pre-cache upcoming planned recipes so they open offline in the store or kitchen.
         val cached = db.recipes().all().filter { it.detailJson != null }.map { it.slug }.toSet()

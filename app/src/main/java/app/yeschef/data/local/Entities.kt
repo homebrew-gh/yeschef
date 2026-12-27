@@ -67,6 +67,18 @@ data class MealPlanEntity(
     val recipeName: String?,
 )
 
+/** A dish logged as eaten: a timeline entry on its recipe in Mealie, kept here to show it on the plan. */
+@Entity(tableName = "eaten")
+data class EatenEntity(
+    /** Mealie's timeline entry id; starts with "local-" until Mealie has it. */
+    @PrimaryKey val id: String,
+    val recipeId: String,
+    /** ISO date, yyyy-MM-dd. */
+    val date: String,
+    val meal: String,
+    val servings: Double,
+)
+
 /** A queued edit, replayed in order against Mealie when the server is reachable. */
 @Entity(tableName = "pending_ops")
 data class PendingOpEntity(
@@ -99,6 +111,10 @@ data class PendingOpEntity(
         const val MEAL_ADD = "meal_add"
         /** Save cook-mode notes to a recipe's timeline: itemId is the recipe id, listId holds a TimelineNote as JSON. */
         const val COOK_NOTES = "cook_notes"
+        /** Log a dish as eaten: itemId is the local id of its row in the eaten table, sent as it is at sync time. */
+        const val EATEN_ADD = "eaten_add"
+        /** Take back an eaten entry: itemId is its timeline entry id in Mealie; the local row is already gone. */
+        const val EATEN_DELETE = "eaten_delete"
         /** Permanently delete a recipe on the server: itemId is the slug; the local row is already gone. */
         const val DELETE_RECIPE = "delete_recipe"
     }

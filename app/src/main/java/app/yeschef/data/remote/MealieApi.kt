@@ -103,9 +103,12 @@ interface MealieApi {
 
     /** Adds an entry to a recipe's timeline (the cook notes saved from cook mode). */
     @POST("recipes/timeline/events")
-    suspend fun createTimelineEvent(@Body body: JsonObject): ResponseBody
+    suspend fun createTimelineEvent(@Body body: JsonObject): TimelineEventDto
 
-    /** Reads timeline entries for one recipe (newest first). */
+    @DELETE("recipes/timeline/events/{id}")
+    suspend fun deleteTimelineEvent(@Path("id") id: String): ResponseBody
+
+    /** Reads timeline entries matching a filter (newest first). */
     @GET("recipes/timeline/events")
     suspend fun timelineEvents(
         @Query("queryFilter") queryFilter: String,

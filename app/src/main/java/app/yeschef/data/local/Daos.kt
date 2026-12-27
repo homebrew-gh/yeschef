@@ -167,3 +167,31 @@ abstract class MealPlanDao {
     @Query("DELETE FROM meal_plan WHERE id = :id")
     abstract suspend fun delete(id: Int)
 }
+
+@Dao
+abstract class EatenDao {
+    @Query("SELECT * FROM eaten WHERE date >= :from")
+    abstract fun observeFrom(from: String): Flow<List<EatenEntity>>
+
+    @Query("SELECT * FROM eaten WHERE date = :date AND meal = :meal")
+    abstract suspend fun forMeal(date: String, meal: String): List<EatenEntity>
+
+    @Query("SELECT * FROM eaten WHERE id = :id")
+    abstract suspend fun get(id: String): EatenEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insert(entries: List<EatenEntity>)
+
+    @Query("DELETE FROM eaten WHERE id = :id")
+    abstract suspend fun delete(id: String)
+
+    @Query("DELETE FROM eaten WHERE id NOT LIKE 'local-%'")
+    abstract suspend fun deleteSynced()
+
+    /** Takes the server's entries, keeping ones that haven't been sent yet. */
+    @Transaction
+    open suspend fun replaceSynced(entries: List<EatenEntity>) {
+        deleteSynced()
+        insert(entries)
+    }
+}

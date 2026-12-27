@@ -87,6 +87,7 @@ your own Mealie server.
   notes) or as a PDF, open Android's print dialog (which can also save a PDF), or permanently delete the recipe after confirming. Amounts match the
   servings you've picked.
 - **Meal plan.** The next three weeks; planned recipes are downloaded ahead so they open offline. "Past week" at the top opens the last seven days, so a meal that didn't get made can be opened or moved to today ("Make it today").
+- **I ate this.** On today's meals and the past week's, tap **I ate this** and set how many servings you had of each dish. The card then shows what you logged; tap it to change it or take it back. Works offline. Each dish becomes an "Ate this" entry on its recipe's timeline in Mealie, and with the [mealie-startos](https://github.com/homebrew-gh/mealie-startos) AI connector your assistant can read them with the calories and macros for the servings you ate (from each recipe's nutrition facts). Only planned recipes can be logged, and you see only your own entries.
 - **Phone and tablet.** On a tablet, a recipe opens as a two-pane cookbook spread — ingredients on the left, method steps on the right — in both reading and cook mode.
 - **Light, dark or system theme.**
 
