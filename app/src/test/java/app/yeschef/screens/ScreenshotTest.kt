@@ -34,6 +34,7 @@ import app.yeschef.data.cook.ActiveCookSession
 import app.yeschef.data.cook.CookTimer
 import app.yeschef.data.cook.Densities
 import app.yeschef.data.cook.KitchenUnit
+import app.yeschef.data.local.EatenEntity
 import app.yeschef.data.local.MealPlanEntity
 import app.yeschef.data.local.RecipeEntity
 import app.yeschef.data.remote.IngredientDto
@@ -45,9 +46,14 @@ import app.yeschef.ui.cook.KitchenReferenceContent
 import app.yeschef.data.cook.RefTopic
 import app.yeschef.ui.mealplan.AddSideToMealContent
 import app.yeschef.ui.mealplan.AddToPlanContent
+import app.yeschef.ui.mealplan.EatenContent
+import app.yeschef.ui.mealplan.EatenDish
 import app.yeschef.ui.mealplan.MealPlanContent
 import app.yeschef.ui.mealplan.MoveMealContent
 import app.yeschef.ui.mealplan.SwapDayContent
+import app.yeschef.ui.mealplan.SwapMealContent
+import app.yeschef.data.groupMeals
+import app.yeschef.data.mainsAndSides
 import app.yeschef.ui.recipes.RecipeDetailContent
 import app.yeschef.ui.recipes.RecipeGrid
 import app.yeschef.ui.recipes.RecipeInProgressBar
@@ -284,6 +290,7 @@ class ScreenshotTest {
                 recipeMinutes = mapOf("banana-bread" to 70L, "lasagna" to 75L, "garlic-green-beans" to 15L, "lemon-garlic-chicken" to 45L),
                 onCookRecipe = { _, _ -> },
                 onEditMeal = {}, onAddSide = {}, onRemoveMeal = {}, onSwapDay = {}, onAddToDay = {},
+                eaten = Sample.eaten, onLogEaten = {}, onSwapMeal = {}, onMakeToday = { _, _ -> },
             )
         }
     }
@@ -305,7 +312,7 @@ class ScreenshotTest {
             MealPlanContent(
                 Sample.earlierMeals + Sample.mealPlan, Sample.today, null, {}, actions = { SyncIcon() },
                 sideSlugs = setOf("jasmine-rice", "roasted-broccoli", "yogurt-dill-sauce", "garlic-green-beans"),
-                onEditMeal = {}, onSwapDay = {}, onAddToDay = {}, onMakeToday = { _, _ -> },
+                onEditMeal = {}, onSwapDay = {}, onAddToDay = {}, onMakeToday = { _, _ -> }, onLogEaten = {},
                 showEarlierAtStart = true,
             )
         }
@@ -357,6 +364,24 @@ class ScreenshotTest {
             itemText = "3 red bell peppers", amount = ItemAmount(3.0, inNote = false),
             onSave = {}, onMoveAisle = {}, onCancel = {}, initialNeed = 1.0,
         )
+    }
+
+    /** "I ate this" on a dinner: servings of each dish, 0 for one you skipped. */
+    @Test fun eatenSheet() = sheet {
+        EatenContent(
+            title = "Classic lasagna dinner", whenText = "today",
+            dishes = listOf(EatenDish("r3", "Classic lasagna", 1.5), EatenDish("r7", "Garlic green beans", 0.0)),
+            onSave = {}, onCancel = {},
+        )
+    }
+
+    /** "Swap with another meal" on tonight's dinner. */
+    @Test fun swapMealSheet() = sheet {
+        val meals = groupMeals(Sample.mealPlan).map { m ->
+            m.mainsAndSides { it in setOf("jasmine-rice", "roasted-broccoli", "yogurt-dill-sauce") }.let { (mains, sides) -> m.copy(entries = mains + sides) }
+        }
+        val dinner = meals.first { it.entryType == "dinner" }
+        SwapMealContent(dinner, meals - dinner, Sample.today, {}, {})
     }
 
     @Test fun swapDaySheet() = sheet { SwapDayContent(Sample.today.plusDays(1), Sample.today, {}, {}) }
@@ -752,6 +777,8 @@ private object Sample {
         MealPlanEntity(4, "2026-11-25", "lunch", "Leftover lasagna", "Pack for work", null, null, null),
         MealPlanEntity(5, "2026-11-25", "dinner", null, null, "r4", "miso-salmon", "Miso glazed salmon"),
     )
+
+    val eaten = listOf(EatenEntity("e1", "r1", "2026-11-23", "breakfast", 1.5))
 
     val earlierMeals = listOf(
         MealPlanEntity(20, "2026-11-22", "dinner", null, null, "r4", "miso-salmon", "Miso glazed salmon"),

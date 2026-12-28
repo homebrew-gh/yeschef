@@ -41,3 +41,10 @@ fun MealGroup.mainsAndSides(isSide: (String) -> Boolean): Pair<List<MealPlanEnti
     }
     return if (mains.isEmpty()) entries.take(1) to entries.drop(1) else mains to sides
 }
+
+/**
+ * The type an entry of this meal gets when the meal becomes a [target] meal. Entries planned
+ * with Mealie's "side" type keep it at dinner; at other meals they'd join that day's dinner.
+ */
+fun MealGroup.typeAfterMove(entry: MealPlanEntity, target: String): String =
+    if (entry.entryType.equals("side", true) && target == "dinner") entry.entryType else target

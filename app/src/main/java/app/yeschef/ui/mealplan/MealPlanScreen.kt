@@ -16,19 +16,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +78,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import app.yeschef.ui.cook.MealRequest
+import app.yeschef.data.cook.formatAmount
+import app.yeschef.data.local.EatenEntity
 import app.yeschef.data.local.MealPlanEntity
 import app.yeschef.ui.RecipeImage
 import app.yeschef.ui.SyncAction
@@ -105,6 +114,7 @@ fun MealPlanScreen(container: AppContainer, onOpenRecipe: (String) -> Unit, onCo
     }
     // The last week too, so a meal that didn't get made can still be found and moved.
     val entries by remember(today) { repo.mealPlan(today.minusDays(EARLIER_DAYS)) }.collectAsStateWithLifecycle(emptyList())
+    val eaten by remember(today) { repo.eaten(today.minusDays(EARLIER_DAYS)) }.collectAsStateWithLifecycle(emptyList())
     val config by container.config.collectAsStateWithLifecycle()
     val recipes by remember { repo.recipes() }.collectAsStateWithLifecycle(emptyList())
     val sideSlugs = remember(recipes) { recipes.filter { Cookbook.chapterOf(it) == "Sides" }.map { it.slug }.toSet() }
@@ -126,9 +136,48 @@ fun MealPlanScreen(container: AppContainer, onOpenRecipe: (String) -> Unit, onCo
     var editingToToday by remember { mutableStateOf(false) }
     var addingSideTo by remember { mutableStateOf<MealGroup?>(null) }
     var confirmRemove by remember { mutableStateOf<MealGroup?>(null) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var swappingMeal by remember { mutableStateOf<MealGroup?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val latestEntries by rememberUpdatedState(entries)
+
+    /** The meal goes to [date] and [type], trading places with the meal there if there is one. Can be undone. */
+    fun trade(meal: MealGroup, date: String, type: String) {
+        // Looked up by day and meal each time: a sync can give entries new ids before an undo.
+        fun at(d: String, t: String) = groupMeals(latestEntries).firstOrNull { it.date == d && it.entryType == t }
+        suspend fun go(from: MealGroup, to: MealGroup?, d: String, t: String) {
+            if (to != null) repo.swapMeals(from, to) else repo.moveMeal(from.entries, LocalDate.parse(d), t)
+            SyncScheduler.requestSync(context)
+        }
+        val other = at(date, type)
+        scope.launch {
+            go(meal, other, date, type)
+            snackbar.currentSnackbarData?.dismiss()
+            val now = planDayLongLabel(LocalDate.parse(date), today).let { if (it == "today" || it == "tomorrow") it else "on $it" }
+            val message = if (other != null) "Swapped. ${mealTitle(meal.copy(entryType = type))} is $now." else "${mealTitle(meal.copy(entryType = type))} is $now."
+            if (snackbar.showSnackbar(message, "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                at(date, type)?.let { go(it, if (other != null) at(meal.date, meal.entryType) else null, meal.date, meal.entryType) }
+            }
+        }
+    }
+    fun isEaten(meal: MealGroup) = eaten.any { e -> e.date == meal.date && e.meal == meal.entryType && meal.entries.any { it.recipeId == e.recipeId } }
+
+    swappingMeal?.let { meal ->
+        val others = remember(meal, entries, eaten) {
+            groupMeals(entries).filter { it.date >= today.toString() && !(it.date == meal.date && it.entryType == meal.entryType) && !isEaten(it) }
+                .map { m -> m.mainsAndSides { it in sideSlugs }.let { (mains, sides) -> m.copy(entries = mains + sides) } }
+        }
+        ModalBottomSheet(onDismissRequest = { swappingMeal = null }, sheetState = sheetState) {
+            SwapMealContent(
+                meal = meal, others = others, today = today,
+                onSwap = { swappingMeal = null; trade(meal, it.date, it.entryType) },
+                onCancel = { swappingMeal = null },
+            )
+        }
+    }
+    var logging by remember { mutableStateOf<MealGroup?>(null) }
     var swapping by rememberSaveable { mutableStateOf<String?>(null) }
     var adding by rememberSaveable { mutableStateOf<String?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     editing?.let { meal ->
         val date = runCatching { LocalDate.parse(meal.date) }.getOrDefault(today)
@@ -162,6 +211,27 @@ fun MealPlanScreen(container: AppContainer, onOpenRecipe: (String) -> Unit, onCo
                     edit { repo.addToPlan(date, meal.entryType, picked) }
                 },
                 onCancel = { addingSideTo = null },
+            )
+        }
+    }
+    logging?.let { meal ->
+        val date = runCatching { LocalDate.parse(meal.date) }.getOrDefault(today)
+        // Taken once, so a sync finishing behind the sheet doesn't reset what's being entered.
+        val dishes = remember(meal) {
+            val logged = eaten.filter { it.date == meal.date && it.meal == meal.entryType }.associate { it.recipeId to it.servings }
+            meal.entries.filter { it.recipeId != null }.distinctBy { it.recipeId }
+                .map { EatenDish(it.recipeId!!, it.recipeName ?: "Untitled", logged[it.recipeId] ?: 0.0) }
+        }
+        ModalBottomSheet(onDismissRequest = { logging = null }, sheetState = sheetState) {
+            EatenContent(
+                title = mealTitle(meal),
+                whenText = planDayLongLabel(date, today).let { if (it == "today" || it == "yesterday") it else "on $it" },
+                dishes = dishes,
+                onSave = { servings ->
+                    logging = null
+                    edit { repo.setEaten(date, meal.entryType, servings) }
+                },
+                onCancel = { logging = null },
             )
         }
     }
@@ -221,15 +291,23 @@ fun MealPlanScreen(container: AppContainer, onOpenRecipe: (String) -> Unit, onCo
         onEditMeal = { editingToToday = false; editing = it },
         onAddSide = { addingSideTo = it },
         onRemoveMeal = { confirmRemove = it },
+        snackbarHostState = snackbar,
+        onSwapMeal = { swappingMeal = it },
         onMakeToday = { meal, slotTaken ->
-            // Today's slot already has a meal: let him pick another meal or day instead of merging them.
-            if (slotTaken) {
+            val todays = groupMeals(entries).firstOrNull { it.date == today.toString() && it.entryType == meal.entryType }
+            if (meal.date > today.toString() && (todays == null || !isEaten(todays))) {
+                trade(meal, today.toString(), meal.entryType)
+            } else if (slotTaken) {
+                // Today's slot has a meal that can't go to the other day (that day is past, or it's been
+                // eaten): pick another meal or day instead of merging them.
                 editingToToday = true
                 editing = meal
             } else {
                 edit { repo.moveMeal(meal.entries, today, meal.entryType) }
             }
         },
+        eaten = eaten,
+        onLogEaten = { logging = it },
         onSwapDay = { swapping = it.toString() },
         onAddToDay = { adding = it.toString() },
     )
@@ -264,12 +342,20 @@ fun MealPlanContent(
     onRemoveMeal: ((MealGroup) -> Unit)? = null,
     onSwapDay: ((LocalDate) -> Unit)? = null,
     onAddToDay: ((LocalDate) -> Unit)? = null,
-    /** Move a meal from an earlier day to today; true when today already has that meal. */
+    /** Trade places with another meal, from the ⋮ menu. Offered for today and upcoming days. */
+    onSwapMeal: ((MealGroup) -> Unit)? = null,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    /** Move a meal from another day to today; true when today already has that meal. */
     onMakeToday: ((MealGroup, Boolean) -> Unit)? = null,
+    /** Dishes logged as eaten, shown on their meal's card. */
+    eaten: List<EatenEntity> = emptyList(),
+    /** Log how much of a meal was eaten, or change it. Offered for today and earlier days. */
+    onLogEaten: ((MealGroup) -> Unit)? = null,
     showEarlierAtStart: Boolean = false,
 ) {
     // Each day's meals, with sides next to the main they go with.
     val allDays = remember(entries) { groupMeals(entries).groupBy { it.date } }
+    val eatenByMeal = remember(eaten) { eaten.groupBy { it.date to it.meal } }
     val todayIso = today.toString()
     val earlier = allDays.filterKeys { it < todayIso }
     val byDay = allDays.filterKeys { it >= todayIso }
@@ -277,6 +363,7 @@ fun MealPlanContent(
     var showEarlier by rememberSaveable { mutableStateOf(showEarlierAtStart) }
     val earlierCount = earlier.values.sumOf { it.size }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             YcTopBar("Meal plan", actions = {
                 if (onAddToDay != null) IconButton(onClick = { onAddToDay(today) }) { Icon(Icons.Filled.Add, "Add to the plan") }
@@ -314,6 +401,8 @@ fun MealPlanContent(
                                 onRemove = onRemoveMeal?.let { remove -> { remove(ordered) } },
                                 onCook = null,
                                 onMakeToday = onMakeToday?.let { make -> { make(ordered, meal.entryType in todayTypes) } },
+                                eatenText = eatenText(meal, eatenByMeal[date to meal.entryType].orEmpty()),
+                                onLogEaten = onLogEaten?.takeIf { ordered.slugs.isNotEmpty() }?.let { log -> { log(ordered) } },
                             )
                         }
                     }
@@ -373,12 +462,29 @@ fun MealPlanContent(
                                 dishCount = ordered.slugs.size,
                                 leadMinutes = leadMinutes,
                                 isToday = isToday,
+                                // A meal that was eaten stays on the day it was eaten.
+                                onSwapMeal = onSwapMeal?.takeIf { eatenText(meal, eatenByMeal[date to meal.entryType].orEmpty()) == null }?.let { swap -> { swap(ordered) } },
+                                onMakeToday = onMakeToday?.takeIf { !isToday }?.let { make -> { make(ordered, meal.entryType in todayTypes) } },
+                                quietMakeToday = true,
+                                eatenText = eatenText(meal, eatenByMeal[date to meal.entryType].orEmpty()),
+                                onLogEaten = onLogEaten?.takeIf { isToday && ordered.slugs.isNotEmpty() }?.let { log -> { log(ordered) } },
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** "Eaten · 1½ servings", or "Eaten · 3 dishes" for more than one; null when nothing is logged. */
+private fun eatenText(meal: MealGroup, logged: List<EatenEntity>): String? {
+    // Only dishes still on this meal: the plan may have changed after something was logged.
+    val eaten = logged.filter { e -> meal.entries.any { it.recipeId == e.recipeId } }
+    return when (eaten.size) {
+        0 -> null
+        1 -> eaten[0].servings.let { "Eaten · ${formatAmount(it)} ${if (it <= 1.0) "serving" else "servings"}" }
+        else -> "Eaten · ${eaten.size} dishes"
     }
 }
 
@@ -404,16 +510,21 @@ private fun MealCard(
     onAddSide: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
     onMakeToday: (() -> Unit)? = null,
+    onSwapMeal: (() -> Unit)? = null,
+    /** "Make it today" as a plain text button, for upcoming meals that already have a Cook button. */
+    quietMakeToday: Boolean = false,
     dishCount: Int = 0,
     leadMinutes: Long? = null,
     isToday: Boolean = false,
+    eatenText: String? = null,
+    onLogEaten: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val metaText = buildList {
         if (dishCount > 1) add("$dishCount dishes")
         leadMinutes?.let { add("~${app.yeschef.data.cook.formatShort(it * 60)}") }
     }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-    val hasFooter = onCook != null || onCookSingle != null || onMakeToday != null
+    val hasFooter = onCook != null || onCookSingle != null || onMakeToday != null || onLogEaten != null
     Surface(
         shape = MaterialTheme.shapes.large,
         color = if (isToday) colors.surfaceContainer else colors.surfaceContainerLow,
@@ -430,6 +541,7 @@ private fun MealCard(
                     onMore = if (i == 0) onEdit else null,
                     onAddSide = if (i == 0) onAddSide else null,
                     onRemove = if (i == 0) onRemove else null,
+                    onSwapMeal = if (i == 0) onSwapMeal else null,
                 )
             }
             if (sides.isNotEmpty()) {
@@ -476,7 +588,26 @@ private fun MealCard(
                     Text("Let's cook")
                 }
             }
-            if (onMakeToday != null) {
+            if (onLogEaten != null) {
+                val buttonMod = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = if (onCook != null || onCookSingle != null) 2.dp else 10.dp)
+                TextButton(onClick = onLogEaten, modifier = buttonMod) {
+                    val tint = if (eatenText != null) colors.tertiary else colors.primary
+                    Icon(
+                        if (eatenText != null) Icons.Filled.CheckCircle else Icons.Filled.Restaurant,
+                        contentDescription = null, tint = tint, modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(eatenText ?: "I ate this", color = tint)
+                }
+            }
+            // A meal that was eaten got made, so there's nothing to move to today.
+            if (onMakeToday != null && quietMakeToday) {
+                TextButton(onClick = onMakeToday, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 2.dp)) {
+                    Icon(Icons.Filled.Today, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Make it today")
+                }
+            } else if (onMakeToday != null && eatenText == null) {
                 OutlinedButton(onClick = onMakeToday, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
                     Icon(Icons.Filled.Today, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
@@ -501,13 +632,14 @@ private fun MealRow(
     onMore: (() -> Unit)? = null,
     onAddSide: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
+    onSwapMeal: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val title = entry.recipeName ?: entry.title?.takeIf { it.isNotBlank() } ?: "Untitled"
     val slug = entry.recipeSlug
     var expandNote by remember(entry.id) { mutableStateOf(false) }
     var menuOpen by remember(entry.id) { mutableStateOf(false) }
-    val hasMenu = onAddSide != null || onRemove != null
+    val hasMenu = onSwapMeal != null || onAddSide != null || onRemove != null
     Row(
         Modifier.fillMaxWidth()
             .combinedClickable(onLongClick = onLongClick) { slug?.let(onOpenRecipe) }
@@ -558,6 +690,13 @@ private fun MealRow(
                             text = { Text("Add a side") },
                             leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
                             onClick = { menuOpen = false; onAddSide() },
+                        )
+                    }
+                    if (onSwapMeal != null) {
+                        DropdownMenuItem(
+                            text = { Text("Swap with another meal") },
+                            leadingIcon = { Icon(Icons.Filled.SwapVert, contentDescription = null) },
+                            onClick = { menuOpen = false; onSwapMeal() },
                         )
                     }
                     if (onMore != null) {

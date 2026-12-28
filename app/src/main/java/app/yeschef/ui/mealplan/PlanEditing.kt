@@ -1,5 +1,6 @@
 package app.yeschef.ui.mealplan
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.Button
@@ -28,7 +30,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.yeschef.data.MealGroup
 import app.yeschef.data.local.RecipeEntity
 import app.yeschef.ui.SectionLabel
 import app.yeschef.ui.recipes.RecipePickerContent
@@ -140,6 +144,41 @@ fun MoveMealContent(
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onCancel) { Text("Cancel") }
             Button(onClick = { onMove(target, toType) }, enabled = changed) { Text("Move") }
+        }
+    }
+}
+
+/** Trade places with another planned meal: tap the one to swap with. */
+@Composable
+fun SwapMealContent(meal: MealGroup, others: List<MealGroup>, today: LocalDate, onSwap: (MealGroup) -> Unit, onCancel: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+        Text("Swap ${mealTitle(meal)}", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 20.dp))
+        Text(
+            if (others.isEmpty()) "There's no other upcoming meal to swap with." else "Tap the meal it trades places with. Sides go along.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 8.dp),
+        )
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            others.forEach { other ->
+                Column(Modifier.fillMaxWidth().clickable { onSwap(other) }.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                    Text(
+                        "${planDayLabel(LocalDate.parse(other.date), today)} · ${other.entryType.replaceFirstChar { it.uppercase() }}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.tertiary,
+                    )
+                    Text(
+                        other.entries.joinToString(", ") { it.recipeName ?: it.title?.takeIf(String::isNotBlank) ?: "Untitled" },
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onCancel) { Text("Cancel") }
         }
     }
 }

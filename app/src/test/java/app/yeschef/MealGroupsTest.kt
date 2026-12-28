@@ -1,6 +1,7 @@
 package app.yeschef
 
 import app.yeschef.data.groupMeals
+import app.yeschef.data.typeAfterMove
 import app.yeschef.data.local.MealPlanEntity
 import app.yeschef.data.mainsAndSides
 import org.junit.Assert.assertEquals
@@ -46,5 +47,15 @@ class MealGroupsTest {
         assertEquals(listOf("grilled-cheese", "tomato-soup"), lunchGroup.slugs)
         assertFalse(dinnerGroup.cookable)
         assertEquals(listOf("classic-lasagna"), dinnerGroup.slugs)
+    }
+
+    @Test
+    fun sidesKeepTheirTypeOnlyWhenTheMealBecomesDinner() {
+        val main = entry(1, "2026-12-27", "dinner", "lasagna", "Lasagna")
+        val side = entry(2, "2026-12-27", "side", "beans", "Beans")
+        val meal = groupMeals(listOf(main, side)).single()
+        assertEquals("side", meal.typeAfterMove(side, "dinner"))
+        assertEquals("lunch", meal.typeAfterMove(side, "lunch"))
+        assertEquals("lunch", meal.typeAfterMove(main, "lunch"))
     }
 }
